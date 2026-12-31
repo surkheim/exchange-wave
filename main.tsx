@@ -117,6 +117,9 @@ async function api(action: string, args: any = {}) {
       tab: !T && Date.now() > ping ? tab : undefined,
     }),
   });
+  if (!res.headers.get("content-type")?.includes("application/json")) {
+    throw Error("수업방 서버에 연결할 수 없습니다. 잠시 후 다시 시도하세요.");
+  }
   let v = await res.json();
   if (v.error) throw Error(v.error);
   if (v.me && v.ping) ping = Date.now() + 10000;
