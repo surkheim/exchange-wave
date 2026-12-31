@@ -1,4 +1,5 @@
 from playwright.sync_api import sync_playwright
+from secrets import token_hex
 with sync_playwright() as pw:
  b=pw.chromium.launch(executable_path='/usr/bin/chromium',args=['--no-sandbox'])
  t=b.new_page()
@@ -10,9 +11,8 @@ with sync_playwright() as pw:
  p.wait_for_selector('input')
  p.screenshot(path='/tmp/page.png')
  t.goto('http://localhost:3000/teacher')
- t.fill('input',open('.env').readline().strip().split('=')[1])
+ t.get_by_label('교사용 비밀번호').fill(token_hex(12))
  def click(name,page=t):page.get_by_role('button',name=name).first.click()
- click('로그인')
  click('수업방 생성')
  t.wait_for_selector('h2')
  code=t.locator('h2').first.inner_text().split()[-1]

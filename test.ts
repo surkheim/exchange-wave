@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { randomBytes } from "node:crypto";
 import { plan, person, total, options } from "./engine.ts";
 for (let seed = 0; seed < 10000; seed++) {
   let v = plan(seed),
@@ -24,7 +25,6 @@ assert.equal(travel.u, 10);
 assert.equal(total(person("a", 3), 1300), 1e7);
 assert.equal(total({ w: 0, c: 100000, g: 0 }, 1400), 1400000);
 console.log("경제 계산 · 10,000개 경로 통과");
-process.loadEnvFile();
 let code = "";
 async function call(action: string, token = "", params = {}) {
   let v = await (
@@ -40,10 +40,18 @@ async function call(action: string, token = "", params = {}) {
   if (v.error) throw Error(v.error);
   return v;
 }
-const admin = (
-  await call("login", "", { password: process.env.TEACHER_PASSWORD })
-).token;
-code = (await call("create", admin)).code;
+const password = randomBytes(12).toString("hex");
+const created = await call("create", "", { password });
+code = created.code;
+assert.match(code, /^[A-Z0-9]{6}$/);
+await assert.rejects(call("login", "", { password: "wrong-password" }), /맞지 않습니다/);
+await assert.rejects(call("create", "", { password }), /이미 사용 중/);
+const admin = (await call("login", "", { password })).token;
+assert.equal((await call("get", admin)).phase, "WAITING");
+const otherCode = randomBytes(3).toString("hex").toUpperCase();
+const other = await call("create", "", { code: otherCode.toLowerCase(), password });
+assert.equal(other.code, otherCode);
+await assert.rejects(call("get", other.token), /권한/);
 let tokens = await Promise.all(
   Array.from({ length: 26 }, async () => (await call("anon")).token),
 );

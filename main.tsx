@@ -36,7 +36,6 @@ import {
   Tooltip,
   CartesianGrid,
 } from "recharts";
-import { createClient } from "@supabase/supabase-js";
 import { Button as B } from "./button";
 import { Card as C, Input } from "./ui";
 import { roles } from "./roles";
@@ -72,12 +71,6 @@ const colors = [
 const T = location.pathname.startsWith("/teacher"),
   link = new URLSearchParams(location.search).get("code") || "",
   key = T ? "admin" : "student";
-const url = import.meta.env.VITE_SUPABASE_URL,
-  db = url
-    ? createClient(url, import.meta.env.VITE_SUPABASE_ANON_KEY, {
-        auth: { storageKey: "wave" + key },
-      })
-    : null;
 const fmt = (x: number) => x.toLocaleString("ko"),
   won = (n: number) => fmt(n) + "원",
   signed = (n: number) => (n > 0 ? "+" : "") + won(n),
@@ -111,9 +104,7 @@ const tab =
     String(Math.floor(Math.random() * 1e12)).padStart(12, "0");
 let ping = 0;
 async function api(action: string, args: any = {}) {
-  let token = db
-    ? (await db.auth.getSession()).data.session?.access_token
-    : localStorage[key];
+  const token = localStorage[key];
   const res = await fetch("/api/game", {
     method: "POST",
     headers: {
@@ -281,7 +272,7 @@ function csv(s: any, code: string) {
 }
 function App() {
   const [s, set] = useState<any>(),
-    [rooms, listing] = useState<any[]>(),
+    [teacherMode, setTeacherMode] = useState<"create" | "login">("create"),
     [code, change] = useState(link.toUpperCase()),
     [role, pick] = useState(-1),
     [err, error] = useState(""),
@@ -308,13 +299,18 @@ function App() {
   }
   useEffect(() => {
     task(async () => {
-      let token = db
-        ? (await db.auth.getSession()).data.session
-        : localStorage[key];
-      if (!token) return;
-      if (T) listing(await api("list"));
-      let c = link.toUpperCase() || localStorage[key + "code"];
-      if (c && (!link || localStorage[key + "code"] === c)) await enter(c);
+      if (!localStorage[key]) return;
+      const savedCode = localStorage[key + "code"];
+      const c = link.toUpperCase() || savedCode;
+      if (!c || (link && savedCode !== c)) return;
+      if (!T) { await enter(c); return; }
+      try { await enter(c); }
+      catch {
+        localStorage.removeItem(key);
+        localStorage.removeItem(key + "code");
+        change(c);
+        setTeacherMode("login");
+      }
     });
   }, []);
   useEffect(() => {
@@ -336,27 +332,8 @@ function App() {
         pending = false;
       }
     }
-    let timer = setInterval(sync, db ? 5000 : 1100);
-    let channel = db
-      ?.channel("wave" + code)
-      .on(
-        "postgres_changes",
-        {
-          event: "*",
-          schema: "public",
-          table: "wave_ticks",
-          filter: "code=eq." + code,
-        },
-        sync,
-      )
-      .subscribe((v) => {
-        if (v === "SUBSCRIBED") sync();
-      });
-    return () => {
-      active = false;
-      clearInterval(timer);
-      if (channel) db?.removeChannel(channel);
-    };
+    const timer = setInterval(sync, 2500);
+    return () => { active = false; clearInterval(timer); };
   }, [!!s, busy, code]);
   useEffect(() => {
     select(-1);
@@ -367,6 +344,7 @@ function App() {
     task(() => enter(code, action, { turn: s.turn, ...args }));
   }
   function leave() {
+    if (T) localStorage.removeItem(key);
     localStorage.removeItem(key + "code");
     location.href = T ? "/teacher" : "/join";
   }
@@ -391,13 +369,7 @@ function App() {
           e.preventDefault();
           let name = new FormData(e.currentTarget).get("name");
           task(async () => {
-            if (db) {
-              if (!(await db.auth.getSession()).data.session) {
-                let v = await db.auth.signInAnonymously();
-                if (v.error) throw v.error;
-              }
-            } else if (!localStorage.student)
-              localStorage.student = (await api("anon")).token;
+            if (!localStorage.student) localStorage.student = (await api("anon")).token;
             await enter(code, "join", { name, role });
           });
         }}
@@ -481,72 +453,47 @@ function App() {
       <C className="max-w-lg mx-auto my-12">
         <School size={38} />
         <h1>교사 관리실</h1>
-        {rooms ? (
-          <>
-            <B
-              onClick={() =>
-                task(async () => enter((await api("create")).code))
-              }
-            >
-              수업방 생성 · 코드 발급
-            </B>
-            <h3>내 수업방</h3>
-            {rooms.map((a) => (
-              <B
-                key={a.code}
-                className="light"
-                onClick={() => task(() => enter(a.code))}
-              >
-                {a.code}
-              </B>
-            ))}
-            <hr />
-            <button
-              onClick={async () => {
-                if (db) await db.auth.signOut();
-                localStorage.removeItem("admin");
-                leave();
-              }}
-            >
-              로그아웃
-            </button>
-          </>
-        ) : (
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              let data = new FormData(e.currentTarget),
-                password = String(data.get("password"));
-              task(async () => {
-                if (db) {
-                  let v = await db.auth.signInWithPassword({
-                    email: String(data.get("email")),
-                    password,
-                  });
-                  if (v.error) throw v.error;
-                } else
-                  localStorage.admin = (await api("login", { password })).token;
-                listing(await api("list"));
-              });
-            }}
-          >
-            {db && (
-              <Input
-                type="email"
-                name="email"
-                placeholder="교사 이메일"
-                required
-              />
-            )}
-            <Input
-              type="password"
-              name="password"
-              placeholder="교사 비밀번호"
-              required
-            />
-            <B disabled={busy}>로그인</B>
-          </form>
-        )}
+        <p>수업방마다 비밀번호를 정하고, 체험코드만 학생에게 공유하세요.</p>
+        <div className="grid grid-cols-2 gap-2 my-4" role="group" aria-label="교사 관리실 모드">
+          <B type="button" className={teacherMode === "create" ? "" : "light"} aria-pressed={teacherMode === "create"}
+            onClick={() => { setTeacherMode("create"); error(""); }}>새 수업방 만들기</B>
+          <B type="button" className={teacherMode === "login" ? "" : "light"} aria-pressed={teacherMode === "login"}
+            onClick={() => { setTeacherMode("login"); error(""); }}>기존 수업방 열기</B>
+        </div>
+        <form key={teacherMode} className="grid gap-3" onSubmit={(event) => {
+          event.preventDefault();
+          const fields = new FormData(event.currentTarget);
+          const requestedCode = String(fields.get("code") || "").trim().toUpperCase();
+          const password = String(fields.get("password") || "");
+          task(async () => {
+            const opened = await api(teacherMode, { code: requestedCode, password });
+            localStorage[key] = opened.token;
+            localStorage[key + "code"] = opened.code;
+            change(opened.code);
+            try {
+              await enter(opened.code);
+            } catch (error) {
+              setTeacherMode("login");
+              throw error;
+            }
+          });
+        }}>
+          <label>
+            {teacherMode === "create" ? "체험코드 (선택)" : "체험코드"}
+            <Input name="code" autoCapitalize="characters" autoComplete="off" spellCheck={false}
+              defaultValue={teacherMode === "login" ? code : ""} minLength={6} maxLength={6}
+              required={teacherMode === "login"}
+              placeholder={teacherMode === "create" ? "비워 두면 자동 발급" : "영문·숫자 6자리"} />
+          </label>
+          <label>
+            교사용 비밀번호
+            <Input type="password" name="password" required maxLength={128}
+              minLength={teacherMode === "create" ? 6 : undefined}
+              autoComplete={teacherMode === "create" ? "new-password" : "current-password"}
+              placeholder={teacherMode === "create" ? "원하는 비밀번호 6자 이상" : "수업방을 만들 때 정한 비밀번호"} />
+          </label>
+          <B disabled={busy}>{teacherMode === "create" ? "수업방 생성 · 코드 발급" : "관리실 입장"}</B>
+        </form>
       </C>
     );
   } else {
@@ -1088,7 +1035,7 @@ function App() {
                     step
                   : roles[p.role] + " · " + won(p.total)}
               </span>
-              <button onClick={leave}>{T ? "수업 목록" : "입장 화면"}</button>
+              <button onClick={leave}>{T ? "관리실 나가기" : "입장 화면"}</button>
             </>
           ) : null}
           <Dialog.Root>

@@ -4,10 +4,7 @@ import { randomBytes } from "node:crypto";
 if (!existsSync(".env"))
   writeFileSync(
     ".env",
-    "TEACHER_PASSWORD=" +
-      randomBytes(9).toString("hex") +
-      "\nSESSION_SECRET=" +
-      randomBytes(32).toString("hex"),
+    "SESSION_SECRET=" + randomBytes(32).toString("hex"),
     { mode: 0o600 },
   );
 process.loadEnvFile();
@@ -39,5 +36,5 @@ createServer(async (req: any, res) => {
     res.end();
   }
 }).listen(3000, () =>
-  console.log("http://localhost:3000 · 교사 비밀번호는 .env에서 확인"),
+  console.log("http://localhost:3000/teacher · 수업방에서 교사 비밀번호를 설정하세요."),
 );
